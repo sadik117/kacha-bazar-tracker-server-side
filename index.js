@@ -1,4 +1,4 @@
-const { MongoClient, ServerApiVersion } = require("mongodb");
+const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
@@ -37,7 +37,7 @@ const verifyToken = (req, res, next) => {
     return res.status(401).send({ error: "Unauthorized access" });
 
   const token = authHeader.split(" ")[1];
-  console.log("JWT token:", token);
+  // console.log("JWT token:", token);
 
   jwt.verify(token, process.env.JWT_SECRET, (err, decoded) => {
     if (err) return res.status(403).send({ error: "Forbidden" });
@@ -58,7 +58,137 @@ app.post("/jwt", (req, res) => {
 async function run() {
   try {
     const usersCollection = client.db("kachaBazarDB").collection("users");
+    const productsCollection = client.db("kachaBazarDB").collection("products");
 
+    // POST /products - Add new product
+    app.post("/products", verifyToken, async (req, res) => {
+      try {
+        const product = req.body;
+
+        // Optional: Validate required fields
+        const requiredFields = [
+          "email",
+          "marketName",
+          "marketDescription",
+          "date",
+          "itemName",
+          "image",
+          "pricePerUnit",
+          "prices",
+        ];
+
+        const missingFields = requiredFields.filter((field) => !product[field]);
+        if (missingFields.length > 0) {
+          return res
+            .status(400)
+            .send({ error: `Missing fields: ${missingFields.join(", ")}` });
+        }
+
+        // Set default values
+        product.status = "pending";
+        product.createdAt = new Date();
+
+        const result = await productsCollection.insertOne(product);
+        res.status(201).send({
+          message: "Product added successfully",
+          insertedId: result.insertedId,
+        });
+      } catch (err) {
+        console.error("Failed to add product:", err);
+        res.status(500).send({ error: "Internal server error" });
+      }
+    });
+
+    // Get all products
+    app.get("/products", verifyToken, async (req, res) => {
+      const vendorEmail = req.query.vendor;
+
+      if (req.user.email !== vendorEmail) {
+        return res.status(403).send({ error: "Forbidden access" });
+      }
+
+      try {
+        const products = await productsCollection
+          .find({ email: vendorEmail })
+          .toArray();
+        res.send(products);
+      } catch (err) {
+        res.status(500).send({ error: "Server error" });
+      }
+    });
+
+    // GET single product by ID
+    app.get("/products/:id", verifyToken, async (req, res) => {
+      const { id } = req.params;
+      const product = await productsCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      if (!product) return res.status(404).send({ error: "Product not found" });
+      res.send(product);
+    });
+
+    // DELETE a product by ID
+    app.delete("/products/:id", verifyToken, async (req, res) => {
+      const id = req.params.id;
+
+      try {
+        const result = await productsCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+
+        if (result.deletedCount === 1) {
+          res.status(200).send({
+            message: "Product deleted successfully",
+            deletedCount: 1,
+          });
+        } else {
+          res.status(404).send({
+            message: "Product not found",
+            deletedCount: 0,
+          });
+        }
+      } catch (error) {
+        console.error("Delete failed:", error);
+        res.status(500).send({ error: "Failed to delete product" });
+      }
+    });
+
+    app.put("/products/:id", async (req, res) => {
+      const id = req.params.id;
+      const updatedProduct = req.body;
+
+      try {
+        const result = await productsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          {
+            $set: {
+              marketName: updatedProduct.marketName,
+              marketDescription: updatedProduct.marketDescription,
+              itemName: updatedProduct.itemName,
+              pricePerUnit: updatedProduct.pricePerUnit,
+              itemDescription: updatedProduct.itemDescription,
+              image: updatedProduct.image,
+              status: updatedProduct.status || "pending",
+              date: updatedProduct.date,
+              prices: updatedProduct.prices,
+            },
+          }
+        );
+
+        if (result.modifiedCount === 1) {
+          res.send({ message: "Product updated successfully" });
+        } else {
+          res
+            .status(404)
+            .send({ error: "Product not found or already up to date" });
+        }
+      } catch (error) {
+        console.error("Update failed:", error);
+        res.status(500).send({ error: "Failed to update product" });
+      }
+    });
+
+    // Adding users
     app.post("/users", async (req, res) => {
       const user = req.body;
       if (!user.email)
