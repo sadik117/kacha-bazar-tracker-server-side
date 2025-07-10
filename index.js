@@ -59,6 +59,9 @@ async function run() {
   try {
     const usersCollection = client.db("kachaBazarDB").collection("users");
     const productsCollection = client.db("kachaBazarDB").collection("products");
+    const adsCollection = client
+      .db("kachaBazarDB")
+      .collection("advertisements");
 
     // POST /products - Add new product
     app.post("/products", verifyToken, async (req, res) => {
@@ -153,6 +156,7 @@ async function run() {
       }
     });
 
+    // Product update
     app.put("/products/:id", async (req, res) => {
       const id = req.params.id;
       const updatedProduct = req.body;
@@ -186,6 +190,50 @@ async function run() {
         console.error("Update failed:", error);
         res.status(500).send({ error: "Failed to update product" });
       }
+    });
+
+    // Add Advertisement
+    app.post("/ads", verifyToken, async (req, res) => {
+      const ad = req.body;
+      ad.status = "pending";
+      ad.createdAt = new Date();
+
+      try {
+        const result = await adsCollection.insertOne(ad);
+        res.status(201).send({ insertedId: result.insertedId });
+      } catch (err) {
+        res.status(500).send({ error: "Failed to add advertisement" });
+      }
+    });
+
+    // Get Ads for vendor
+    app.get("/ads", verifyToken, async (req, res) => {
+      const email = req.query.vendor;
+      if (req.user.email !== email)
+        return res.status(403).send({ error: "Forbidden" });
+
+      const ads = await adsCollection.find({ email }).toArray();
+      res.send(ads);
+    });
+
+    // Update Ad
+    app.patch("/ads/:id", verifyToken, async (req, res) => {
+      const id = req.params.id;
+      const updateData = req.body;
+
+      const result = await adsCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: updateData }
+      );
+
+      res.send({ modifiedCount: result.modifiedCount });
+    });
+
+    // Delete Ad
+    app.delete("/ads/:id", verifyToken, async (req, res) => {
+      const id = req.params.id;
+      const result = await adsCollection.deleteOne({ _id: new ObjectId(id) });
+      res.send({ deletedCount: result.deletedCount });
     });
 
     // Adding users
