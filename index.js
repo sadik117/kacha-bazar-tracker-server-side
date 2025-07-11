@@ -164,38 +164,30 @@ async function run() {
     });
 
     // Product update
-    app.put("/products/:id", async (req, res) => {
+    app.put("/products/:id", verifyToken, async (req, res) => {
       const id = req.params.id;
-      const updatedProduct = req.body;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({ error: "Invalid product ID" });
+      }
+
+      const updatedProduct = { ...req.body };
+      delete updatedProduct._id; // ❌ remove _id before update
 
       try {
         const result = await productsCollection.updateOne(
           { _id: new ObjectId(id) },
-          {
-            $set: {
-              marketName: updatedProduct.marketName,
-              marketDescription: updatedProduct.marketDescription,
-              itemName: updatedProduct.itemName,
-              pricePerUnit: updatedProduct.pricePerUnit,
-              itemDescription: updatedProduct.itemDescription,
-              image: updatedProduct.image,
-              status: updatedProduct.status || "pending",
-              date: updatedProduct.date,
-              prices: updatedProduct.prices,
-            },
-          }
+          { $set: updatedProduct }
         );
 
         if (result.modifiedCount === 1) {
-          res.send({ message: "Product updated successfully" });
+          res.send({ modifiedCount: 1 });
         } else {
-          res
-            .status(404)
-            .send({ error: "Product not found or already up to date" });
+          res.status(404).send({ error: "No changes made or not found" });
         }
       } catch (error) {
-        console.error("Update failed:", error);
-        res.status(500).send({ error: "Failed to update product" });
+        console.error("Update error:", error);
+        res.status(500).send({ error: "Failed to update" });
       }
     });
 
@@ -295,6 +287,81 @@ async function run() {
       } catch (error) {
         res.status(500).send({ error: "Failed to update role" });
       }
+    });
+
+    // GET all products (admin only)
+    app.get("/admin/products", verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        const products = await productsCollection.find().toArray();
+        res.send(products);
+      } catch (err) {
+        res.status(500).send({ error: "Failed to fetch products" });
+      }
+    });
+
+    // PATCH product approval or rejection
+    app.patch(
+      "/admin/products/:id",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        const { id } = req.params;
+        const { status, rejectionReason } = req.body;
+
+        const updateDoc = {
+          $set: { status },
+        };
+
+        if (status === "rejected") {
+          updateDoc.$set.rejectionReason =
+            rejectionReason || "No feedback provided";
+        }
+
+        const result = await productsCollection.updateOne(
+          { _id: new ObjectId(id) },
+          updateDoc
+        );
+
+        res.send(result);
+      }
+    );
+
+    // DELETE a product
+    app.delete(
+      "/admin/products/:id",
+      verifyToken,
+      verifyAdmin,
+      async (req, res) => {
+        const { id } = req.params;
+        const result = await productsCollection.deleteOne({
+          _id: new ObjectId(id),
+        });
+        res.send(result);
+      }
+    );
+
+    // Get all ads (Admin)
+    app.get("/ads/all", verifyToken, verifyAdmin, async (req, res) => {
+      const ads = await adsCollection.find().toArray();
+      res.send(ads);
+    });
+
+    // Update ad status
+    app.patch("/ads/status/:id", verifyToken, verifyAdmin, async (req, res) => {
+      const { id } = req.params;
+      const { status } = req.body;
+      const result = await adsCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: { status } }
+      );
+      res.send(result);
+    });
+
+    // Delete ad
+    app.delete("/ads/:id", verifyToken, verifyAdmin, async (req, res) => {
+      const { id } = req.params;
+      const result = await adsCollection.deleteOne({ _id: new ObjectId(id) });
+      res.send(result);
     });
 
     // Connect the client to the server	(optional starting in v4.7)
