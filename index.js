@@ -26,8 +26,11 @@ const client = new MongoClient(uri, {
   },
 });
 
-// JWT
+const usersCollection = client.db("kachaBazarDB").collection("users");
+const productsCollection = client.db("kachaBazarDB").collection("products");
+const adsCollection = client.db("kachaBazarDB").collection("advertisements");
 
+// JWT token verify
 const jwt = require("jsonwebtoken");
 
 const verifyToken = (req, res, next) => {
@@ -55,14 +58,18 @@ app.post("/jwt", (req, res) => {
   res.send({ token });
 });
 
+// Middleware to verify admin
+const verifyAdmin = async (req, res, next) => {
+  const userEmail = req.user.email;
+  const user = await usersCollection.findOne({ email: userEmail });
+  if (!user || user.role !== "admin") {
+    return res.status(403).send({ error: "Forbidden - Admins only" });
+  }
+  next();
+};
+
 async function run() {
   try {
-    const usersCollection = client.db("kachaBazarDB").collection("users");
-    const productsCollection = client.db("kachaBazarDB").collection("products");
-    const adsCollection = client
-      .db("kachaBazarDB")
-      .collection("advertisements");
-
     // POST /products - Add new product
     app.post("/products", verifyToken, async (req, res) => {
       try {
@@ -269,9 +276,25 @@ async function run() {
       res.send({ role: user.role || "user" });
     });
 
-    app.get("/users", async (req, res) => {
+    // GET all users (admin only)
+    app.get("/users", verifyToken, verifyAdmin, async (req, res) => {
       const users = await usersCollection.find().toArray();
       res.send(users);
+    });
+
+    // PATCH user role (admin only)
+    app.patch("/users/:id/role", verifyToken, verifyAdmin, async (req, res) => {
+      const { id } = req.params;
+      const { role } = req.body;
+      try {
+        const result = await usersCollection.updateOne(
+          { _id: new ObjectId(id) },
+          { $set: { role } }
+        );
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ error: "Failed to update role" });
+      }
     });
 
     // Connect the client to the server	(optional starting in v4.7)
