@@ -70,6 +70,36 @@ const verifyAdmin = async (req, res, next) => {
 
 async function run() {
   try {
+    // GET all products (public route)
+    app.get("/products/all", async (req, res) => {
+      console.log("✅ Headers on public route:", req.headers);
+      try {
+        const { sort, startDate, endDate } = req.query;
+
+        const filter = { status: "approved" };
+        if (startDate && endDate) {
+          filter.date = {
+            $gte: startDate,
+            $lte: endDate,
+          };
+        }
+
+        const sortOption = {};
+        if (sort === "lowToHigh") sortOption.pricePerUnit = 1;
+        else if (sort === "highToLow") sortOption.pricePerUnit = -1;
+
+        const products = await productsCollection
+          .find(filter)
+          .sort(sortOption)
+          .toArray();
+
+        res.send(products);
+      } catch (error) {
+        console.error("Failed to fetch products:", error);
+        res.status(500).send({ error: "Failed to fetch products" });
+      }
+    });
+
     // POST /products - Add new product
     app.post("/products", verifyToken, async (req, res) => {
       try {
@@ -172,7 +202,7 @@ async function run() {
       }
 
       const updatedProduct = { ...req.body };
-      delete updatedProduct._id; // ❌ remove _id before update
+      delete updatedProduct._id;
 
       try {
         const result = await productsCollection.updateOne(
@@ -362,6 +392,20 @@ async function run() {
       const { id } = req.params;
       const result = await adsCollection.deleteOne({ _id: new ObjectId(id) });
       res.send(result);
+    });
+
+    // GET approved products (limit 6)
+    app.get("/approved-products", async (req, res) => {
+      try {
+        const products = await productsCollection
+          .find({ status: "approved" })
+          .sort({ date: -1 })
+          .limit(6)
+          .toArray();
+        res.send(products);
+      } catch (error) {
+        res.status(500).send({ error: "Failed to fetch approved products" });
+      }
     });
 
     // Connect the client to the server	(optional starting in v4.7)
