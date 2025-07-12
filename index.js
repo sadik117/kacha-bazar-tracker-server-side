@@ -71,10 +71,10 @@ const verifyAdmin = async (req, res, next) => {
 async function run() {
   try {
     // GET all products (public route)
+    // GET all approved products (with pagination)
     app.get("/products/all", async (req, res) => {
-      console.log("✅ Headers on public route:", req.headers);
       try {
-        const { sort, startDate, endDate } = req.query;
+        const { sort, startDate, endDate, page = 1, limit = 4 } = req.query;
 
         const filter = { status: "approved" };
         if (startDate && endDate) {
@@ -88,14 +88,20 @@ async function run() {
         if (sort === "lowToHigh") sortOption.pricePerUnit = 1;
         else if (sort === "highToLow") sortOption.pricePerUnit = -1;
 
-        const products = await productsCollection
-          .find(filter)
-          .sort(sortOption)
-          .toArray();
+        const skip = (parseInt(page) - 1) * parseInt(limit);
 
-        res.send(products);
+        const [products, total] = await Promise.all([
+          productsCollection
+            .find(filter)
+            .sort(sortOption)
+            .skip(skip)
+            .limit(parseInt(limit))
+            .toArray(),
+          productsCollection.countDocuments(filter),
+        ]);
+
+        res.send({ products, total });
       } catch (error) {
-        console.error("Failed to fetch products:", error);
         res.status(500).send({ error: "Failed to fetch products" });
       }
     });
