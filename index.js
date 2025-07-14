@@ -32,6 +32,7 @@ const adsCollection = client.db("kachaBazarDB").collection("advertisements");
 const watchlistCollection = client.db("kachaBazarDB").collection("watchlist");
 const reviewsCollection = client.db("kachaBazarDB").collection("reviews");
 const ordersCollection = client.db("kachaBazarDB").collection("orders");
+const offersCollection = client.db("kachaBazarDB").collection("offers");
 
 // JWT token verify
 const jwt = require("jsonwebtoken");
@@ -172,6 +173,19 @@ async function run() {
         _id: new ObjectId(id),
       });
       res.send(result);
+    });
+
+    // Offer api added by admin for public route
+    app.get("/offers", async (req, res) => {
+      try {
+        const offers = await offersCollection
+          .find({})
+          .sort({ createdAt: -1 })
+          .toArray();
+        res.send(offers);
+      } catch (err) {
+        res.status(500).send({ error: "Failed to fetch offers" });
+      }
     });
 
     // GET: Price history for product
@@ -639,6 +653,19 @@ async function run() {
         res.send(orders);
       } catch (error) {
         res.status(500).send({ error: "Failed to fetch orders" });
+      }
+    });
+
+    // Post an offer only by admin
+    app.post("/offers", verifyToken, verifyAdmin, async (req, res) => {
+      const offer = req.body;
+      offer.createdAt = new Date();
+
+      try {
+        const result = await offersCollection.insertOne(offer);
+        res.status(201).send({ insertedId: result.insertedId });
+      } catch (err) {
+        res.status(500).send({ error: "Failed to add offer" });
       }
     });
 
