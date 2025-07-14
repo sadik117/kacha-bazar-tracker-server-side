@@ -29,6 +29,9 @@ const client = new MongoClient(uri, {
 const usersCollection = client.db("kachaBazarDB").collection("users");
 const productsCollection = client.db("kachaBazarDB").collection("products");
 const adsCollection = client.db("kachaBazarDB").collection("advertisements");
+const watchlistCollection = client.db("kachaBazarDB").collection("watchlist");
+const reviewsCollection = client.db("kachaBazarDB").collection("reviews");
+const ordersCollection = client.db("kachaBazarDB").collection("orders");
 
 // JWT token verify
 const jwt = require("jsonwebtoken");
@@ -74,7 +77,7 @@ async function run() {
     // GET all approved products (with pagination)
     app.get("/products/all", async (req, res) => {
       try {
-        const { sort, startDate, endDate, page = 1, limit = 4 } = req.query;
+        const { sort, startDate, endDate, page = 1, limit = 6 } = req.query;
 
         const filter = { status: "approved" };
         if (startDate && endDate) {
@@ -104,6 +107,151 @@ async function run() {
       } catch (error) {
         res.status(500).send({ error: "Failed to fetch products" });
       }
+    });
+
+    // POST: Add to watchlist
+    app.post("/watchlist", verifyToken, async (req, res) => {
+      const item = req.body;
+
+      // Convert productId to ObjectId for consistency
+      try {
+        item.productId = new ObjectId(item.productId);
+      } catch {
+        return res.status(400).send({ error: "Invalid product ID" });
+      }
+
+      const exists = await watchlistCollection.findOne({
+        productId: item.productId,
+        userEmail: item.userEmail,
+      });
+
+      if (exists)
+        return res.status(409).send({ error: "Already in watchlist" });
+
+      const result = await watchlistCollection.insertOne(item);
+      res.status(201).send(result);
+    });
+
+    // GET: Watchlist items with product info
+    app.get("/watchlist", verifyToken, async (req, res) => {
+      const email = req.query.email;
+      if (!email) return res.status(400).send({ error: "Email required" });
+
+      const items = await watchlistCollection
+        .aggregate([
+          { $match: { userEmail: email } },
+          {
+            $lookup: {
+              from: "products",
+              localField: "productId",
+              foreignField: "_id",
+              as: "productInfo",
+            },
+          },
+          { $unwind: "$productInfo" },
+          {
+            $project: {
+              _id: 1,
+              productId: 1,
+              itemName: "$productInfo.itemName",
+              vendorName: "$productInfo.vendorName",
+              marketName: "$productInfo.marketName",
+              date: "$productInfo.date",
+            },
+          },
+        ])
+        .toArray();
+
+      res.send(items);
+    });
+
+    // DELETE: Remove from watchlist
+    app.delete("/watchlist/:id", verifyToken, async (req, res) => {
+      const id = req.params.id;
+      const result = await watchlistCollection.deleteOne({
+        _id: new ObjectId(id),
+      });
+      res.send(result);
+    });
+
+    // GET: Price history for product
+    app.get("/products/:id/history", async (req, res) => {
+      const { id } = req.params;
+      const product = await productsCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      if (!product) return res.status(404).send({ error: "Not found" });
+
+      const history = product.prices.map((entry) => ({
+        date: entry.date,
+        price: entry.price,
+      }));
+
+      res.send(history);
+    });
+
+    // POST: Create Stripe payment session
+    const stripe = require("stripe")(process.env.STRIPE_SECRET_KEY);
+    // Create payment session
+    app.post("/create-payment", verifyToken, async (req, res) => {
+      const { productId, email, price } = req.body;
+
+      try {
+        const session = await stripe.checkout.sessions.create({
+          payment_method_types: ["card"],
+          line_items: [
+            {
+              price_data: {
+                currency: "usd",
+                product_data: {
+                  name: `Product ID: ${productId}`,
+                },
+                unit_amount: price * 100, // Convert to smallest unit
+              },
+              quantity: 1,
+            },
+          ],
+          mode: "payment",
+          success_url: `${process.env.CLIENT_URL}/payment-success?productId=${productId}&email=${email}`,
+          cancel_url: `${process.env.CLIENT_URL}/payment-cancel`,
+        });
+
+        res.send({ url: session.url });
+      } catch (err) {
+        console.error("Stripe error:", err);
+        res.status(500).send({ error: "Stripe session creation failed" });
+      }
+    });
+
+    // Save order
+    app.post("/save-order", verifyToken, async (req, res) => {
+      const order = req.body;
+      order.productId = new ObjectId(order.productId);
+      order.createdAt = new Date();
+
+      const result = await ordersCollection.insertOne(order);
+      res.send(result);
+    });
+
+    // POST: Submit review
+    app.post("/reviews", verifyToken, async (req, res) => {
+      const review = req.body;
+      const exists = await reviewsCollection.findOne({
+        productId: review.productId,
+        userEmail: review.userEmail,
+      });
+
+      if (exists) return res.status(409).send({ error: "Already reviewed" });
+
+      const result = await reviewsCollection.insertOne(review);
+      res.status(201).send(result);
+    });
+
+    // GET: Fetch reviews
+    app.get("/reviews/:productId", async (req, res) => {
+      const { productId } = req.params;
+      const reviews = await reviewsCollection.find({ productId }).toArray();
+      res.send(reviews);
     });
 
     // POST /products - Add new product
