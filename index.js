@@ -206,13 +206,17 @@ async function run() {
                 product_data: {
                   name: `Product ID: ${productId}`,
                 },
-                unit_amount: price * 100, // Convert to smallest unit
+                unit_amount: price * 100,
               },
               quantity: 1,
             },
           ],
           mode: "payment",
-          success_url: `${process.env.CLIENT_URL}/payment-success?productId=${productId}&email=${email}`,
+          metadata: {
+            productId,
+            email,
+          },
+          success_url: `${process.env.CLIENT_URL}/payment-success?productId=${productId}&email=${email}&sessionId={CHECKOUT_SESSION_ID}`,
           cancel_url: `${process.env.CLIENT_URL}/payment-cancel`,
         });
 
@@ -225,12 +229,52 @@ async function run() {
 
     // Save order
     app.post("/save-order", verifyToken, async (req, res) => {
-      const order = req.body;
-      order.productId = new ObjectId(order.productId);
-      order.createdAt = new Date();
+      const { productId, userEmail, sessionId } = req.body;
+
+      if (!sessionId)
+        return res.status(400).send({ error: "Missing session ID" });
+
+      const existing = await ordersCollection.findOne({ sessionId });
+      if (existing) {
+        return res
+          .status(200)
+          .send({ message: "Order already exists", insertedId: null });
+      }
+
+      const order = {
+        productId: new ObjectId(productId),
+        userEmail,
+        sessionId,
+        createdAt: new Date(),
+      };
 
       const result = await ordersCollection.insertOne(order);
       res.send(result);
+    });
+
+    // GET /orders?email=
+    app.get("/orders", verifyToken, async (req, res) => {
+      const email = req.query.email;
+      if (req.user.email !== email) {
+        return res.status(403).send({ error: "Unauthorized" });
+      }
+
+      const orders = await ordersCollection
+        .aggregate([
+          { $match: { userEmail: email } },
+          {
+            $lookup: {
+              from: "products",
+              localField: "productId",
+              foreignField: "_id",
+              as: "product",
+            },
+          },
+          { $unwind: "$product" },
+        ])
+        .toArray();
+
+      res.send(orders);
     });
 
     // POST: Submit review
@@ -452,10 +496,23 @@ async function run() {
       res.send({ role: user.role || "user" });
     });
 
-    // GET all users (admin only)
+    // GET all users (admin only) with search filter
     app.get("/users", verifyToken, verifyAdmin, async (req, res) => {
-      const users = await usersCollection.find().toArray();
-      res.send(users);
+      const search = req.query.search || "";
+
+      const query = {
+        $or: [
+          { name: { $regex: search, $options: "i" } },
+          { email: { $regex: search, $options: "i" } },
+        ],
+      };
+
+      try {
+        const users = await usersCollection.find(search ? query : {}).toArray();
+        res.send(users);
+      } catch (error) {
+        res.status(500).send({ error: "Failed to fetch users" });
+      }
     });
 
     // PATCH user role (admin only)
@@ -559,6 +616,29 @@ async function run() {
         res.send(products);
       } catch (error) {
         res.status(500).send({ error: "Failed to fetch approved products" });
+      }
+    });
+
+    // GET all orders (admin only)
+    app.get("/admin/orders", verifyToken, verifyAdmin, async (req, res) => {
+      try {
+        const orders = await ordersCollection
+          .aggregate([
+            {
+              $lookup: {
+                from: "products",
+                localField: "productId",
+                foreignField: "_id",
+                as: "productInfo",
+              },
+            },
+            { $unwind: "$productInfo" },
+          ])
+          .toArray();
+
+        res.send(orders);
+      } catch (error) {
+        res.status(500).send({ error: "Failed to fetch orders" });
       }
     });
 
