@@ -544,11 +544,18 @@ async function run() {
       }
     });
 
-    // GET all products (admin only)
+    // GET all products (admin only) with pagination
     app.get("/admin/products", verifyToken, verifyAdmin, async (req, res) => {
+      const page = parseInt(req.query.page) || 1;
+      const limit = parseInt(req.query.limit) || 10;
+      const skip = (page - 1) * limit;
+
       try {
-        const products = await productsCollection.find().toArray();
-        res.send(products);
+        const [products, totalCount] = await Promise.all([
+          productsCollection.find().skip(skip).limit(limit).toArray(),
+          productsCollection.estimatedDocumentCount(),
+        ]);
+        res.send({ products, totalCount });
       } catch (err) {
         res.status(500).send({ error: "Failed to fetch products" });
       }
@@ -666,6 +673,44 @@ async function run() {
         res.status(201).send({ insertedId: result.insertedId });
       } catch (err) {
         res.status(500).send({ error: "Failed to add offer" });
+      }
+    });
+
+    // Dashboard Home Stat
+    app.get("/dashboard-stats", verifyToken, async (req, res) => {
+      const role = req.query.role;
+      const email = req.user.email;
+
+      try {
+        if (role === "vendor") {
+          const [products, ads] = await Promise.all([
+            productsCollection.countDocuments({ email }),
+            adsCollection.countDocuments({ email }),
+          ]);
+          return res.send({ products, ads });
+        }
+
+        if (role === "user") {
+          const [orders, watchlist] = await Promise.all([
+            ordersCollection.countDocuments({ userEmail: email }),
+            watchlistCollection.countDocuments({ userEmail: email }),
+          ]);
+          return res.send({ orders, watchlist });
+        }
+
+        if (role === "admin") {
+          const [users, allProducts, allAds] = await Promise.all([
+            usersCollection.estimatedDocumentCount(),
+            productsCollection.estimatedDocumentCount(),
+            adsCollection.estimatedDocumentCount(),
+          ]);
+          return res.send({ users, allProducts, allAds });
+        }
+
+        res.status(400).send({ error: "Invalid role" });
+      } catch (err) {
+        console.error(err);
+        res.status(500).send({ error: "Failed to fetch dashboard stats" });
       }
     });
 
