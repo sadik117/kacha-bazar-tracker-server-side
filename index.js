@@ -110,6 +110,44 @@ async function run() {
       }
     });
 
+    // GET /ads - Public, approved ads only
+    app.get("/ads", async (req, res) => {
+      try {
+        const result = await adsCollection
+          .find({ status: "approved" })
+          .sort({ createdAt: -1 })
+          .toArray();
+        res.send(result);
+      } catch (error) {
+        res.status(500).send({ error: "Failed to fetch ads" });
+      }
+    });
+
+    //  GET overall stats for a section
+    app.get("/stats", async (req, res) => {
+      try {
+        const [totalUsers, totalVendors, totalProducts, totalAds, totalOrders] =
+          await Promise.all([
+            usersCollection.countDocuments({ role: "user" }),
+            usersCollection.countDocuments({ role: "vendor" }),
+            productsCollection.estimatedDocumentCount(),
+            adsCollection.estimatedDocumentCount(),
+            ordersCollection.estimatedDocumentCount(),
+          ]);
+
+        res.send({
+          totalUsers,
+          totalVendors,
+          totalProducts,
+          totalAds,
+          totalOrders,
+        });
+      } catch (err) {
+        console.error("Stats error:", err);
+        res.status(500).send({ message: "Failed to fetch stats" });
+      }
+    });
+
     // POST: Add to watchlist
     app.post("/watchlist", verifyToken, async (req, res) => {
       const item = req.body;
@@ -448,12 +486,15 @@ async function run() {
     });
 
     // Get Ads for vendor
-    app.get("/ads", verifyToken, async (req, res) => {
-      const email = req.query.vendor;
-      if (req.user.email !== email)
-        return res.status(403).send({ error: "Forbidden" });
-
-      const ads = await adsCollection.find({ email }).toArray();
+    app.get("/ads/vendor", verifyToken, async (req, res) => {
+      console.log("User email from token:", req.user.email);
+      const ads = await adsCollection
+        .find({
+          email: req.user.email, 
+          status: { $in: ["approved", "pending"] },
+        })
+        .toArray();
+      console.log("Ads found:", ads.length);
       res.send(ads);
     });
 
